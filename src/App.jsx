@@ -13,6 +13,12 @@ export default function App() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [uploading, setUploading] = useState(false);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [stockProduct, setStockProduct] = useState(null);
+  const [adjustment, setAdjustment] = useState('');
 
   // Sanitize: strip trailing slashes so we never build "//api/..."
   const apiUrl = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -159,6 +165,62 @@ export default function App() {
     }
   };
 
+  const handleAddCategory = async () => {
+    if (!newCategoryName.trim()) return alert('Enter a category name.');
+    try {
+      await fetchJson('/api/categories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newCategoryName.trim() }),
+      });
+      setNewCategoryName('');
+      fetchCategories();
+      alert('Category added.');
+    } catch (err) {
+      alert('Failed: ' + err.message);
+    }
+  };
+
+  const openStock = (product) => {
+    setStockProduct(product);
+    setAdjustment('');
+  };
+
+  const handleAdjustStock = async () => {
+    const amount = Number(adjustment);
+    if (!Number.isInteger(amount) || amount === 0) return alert('Enter a whole number other than 0.');
+    try {
+      await fetchJson(`/api/products/${stockProduct.id}/stock`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adjustment: amount }),
+      });
+      setStockProduct(null);
+      fetchProducts();
+    } catch (err) {
+      alert('Stock adjustment failed (stock cannot go below 0): ' + err.message);
+    }
+  };
+
+  const handleDelete = async (product) => {
+    if (!window.confirm(`Delete "${product.name}"? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`${apiUrl}/api/products/${product.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Delete failed.');
+      setCart((prev) => prev.filter((item) => item.id !== product.id));
+      fetchProducts();
+    } catch (err) {
+      alert('Delete failed: ' + err.message);
+    }
+  };
+
+  const visibleProducts = products.filter((p) => {
+    const matchesName = p.name.toLowerCase().includes(search.trim().toLowerCase());
+    const matchesCategory = categoryFilter === '' || String(p.category_id) === categoryFilter;
+    return matchesName && matchesCategory;
+  });
+
   const totalItems = cart.reduce((sum, item) => sum + item.cartQuantity, 0);
 
   return (
@@ -169,12 +231,39 @@ export default function App() {
         <div style={styles.headerBar}>
           <div style={styles.cartBadge}>Cart: {totalItems} items</div>
           <button style={styles.adminBtn} onClick={openAdd}>Add Product</button>
+          <button style={styles.adminBtn} onClick={() => setShowCategoryModal(true)}>Manage Categories</button>
         </div>
       </header>
 
+      <div style={styles.filterBar}>
+        <input
+          style={styles.searchInput}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search products..."
+        />
+        <select
+          style={styles.filterSelect}
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
+          <option value="">All Categories</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>{c.name}</option>
+          ))}
+        </select>
+      </div>
+
+      {visibleProducts.length === 0 && <p style={styles.noResults}>No products found</p>}
+
       <main style={styles.grid}>
-        {products.map((p) => (
-          <div key={p.id} style={styles.card}>
+        {visibleProducts.map((p) => (
+          <div
+            key={p.id}
+            style={styles.card}
+            onMouseEnter={(e) => (e.currentTarget.style.transform = 'scale(1.05)')}
+            onMouseLeave={(e) => (e.currentTarget.style.transform = 'scale(1)')}
+          >
             <img src={p.image_url} alt={p.name} style={styles.image} />
             <span style={styles.category}>{p.category || 'Uncategorized'}</span>
             <h3 style={styles.productName}>{p.name}</h3>
@@ -182,6 +271,9 @@ export default function App() {
             <p style={styles.stock}>In stock: {p.quantity}</p>
             <button style={styles.button} onClick={() => addToCart(p)}>Add to Cart</button>
             <button style={styles.editBtn} onClick={() => openEdit(p)}>Edit</button>
+            <button style={styles.editBtn} onClick={() => openStock(p)}>Stock</button>
+            <button style={{ ...styles.editBtn, color: '#d63031' }} onClick={() => handleDelete(p)}>Delete</button>
+            <span style={styles.idBadge}>ID: {p.id} | Category ID: {p.category_id}</span>
           </div>
         ))}
       </main>
@@ -191,6 +283,51 @@ export default function App() {
           <span>Items: {totalItems}</span>
           <span>Total: ${cart.reduce((s, i) => s + i.price * i.cartQuantity, 0).toFixed(2)}</span>
           <button style={styles.checkoutBtn} onClick={handleCheckout}>Checkout</button>
+        </div>
+      )}
+
+      {showCategoryModal && (
+        <div style={styles.modalBg} onClick={() => setShowCategoryModal(false)}>
+          <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ marginTop: 0 }}>Manage Categories</h2>
+            <input
+              style={styles.input}
+              placeholder="New category name"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+            />
+            <button style={{ ...styles.saveBtn, marginTop: '0.6rem', width: '100%' }} onClick={handleAddCategory}>
+              Add Category
+            </button>
+            <h3 style={{ marginTop: '1.2rem' }}>Existing Categories</h3>
+            <ul>
+              {categories.map((c) => (
+                <li key={c.id}>{c.name} (ID: {c.id})</li>
+              ))}
+            </ul>
+            <button style={styles.cancelBtn} onClick={() => setShowCategoryModal(false)}>Close</button>
+          </div>
+        </div>
+      )}
+
+      {stockProduct && (
+        <div style={styles.modalBg} onClick={() => setStockProduct(null)}>
+          <div style={styles.modal} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ marginTop: 0 }}>Adjust Stock</h2>
+            <p>{stockProduct.name}</p>
+            <p>Current stock: <strong>{stockProduct.quantity}</strong></p>
+            <input
+              style={styles.input}
+              type="number"
+              placeholder="e.g. 10 or -3"
+              value={adjustment}
+              onChange={(e) => setAdjustment(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: '0.6rem', marginTop: '1rem' }}>
+              <button style={styles.saveBtn} onClick={handleAdjustStock}>Apply</button>
+              <button style={styles.cancelBtn} onClick={() => setStockProduct(null)}>Cancel</button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -268,14 +405,19 @@ export default function App() {
 
 const styles = {
   app: { fontFamily: "'Segoe UI', system-ui, sans-serif", background: 'linear-gradient(135deg, #fdfbfb 0%, #ebedee 100%)', minHeight: '100vh', paddingBottom: '6rem' },
-  header: { background: 'linear-gradient(90deg, #ff6b6b, #feca57, #48dbfb)', padding: '2rem', textAlign: 'center', color: '#fff', borderRadius: '0 0 2rem 2rem', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' },
+  header: { background: 'linear-gradient(90deg, #6c5ce7, #a855f7, #ff6bcb)', padding: '2rem', textAlign: 'center', color: '#fff', borderRadius: '0 0 2rem 2rem', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' },
   logo: { fontSize: '2.5rem', margin: 0 },
   tagline: { margin: '0.5rem 0 0', fontSize: '1.1rem', opacity: 0.9 },
   headerBar: { display: 'flex', gap: '1rem', justifyContent: 'center', marginTop: '1rem' },
   cartBadge: { background: 'rgba(255,255,255,0.3)', padding: '0.4rem 1rem', borderRadius: '2rem', fontWeight: 'bold' },
   adminBtn: { padding: '0.5rem 1rem', border: 'none', borderRadius: '2rem', background: '#fff', color: '#ff6b6b', fontWeight: 'bold', cursor: 'pointer' },
+  filterBar: { display: 'flex', gap: '0.8rem', flexWrap: 'wrap', justifyContent: 'center', padding: '1.5rem 2rem 0' },
+  searchInput: { padding: '0.6rem 1rem', borderRadius: '2rem', border: '1px solid #ddd', width: '100%', maxWidth: '320px', fontFamily: 'inherit' },
+  filterSelect: { padding: '0.6rem 1rem', borderRadius: '2rem', border: '1px solid #ddd', fontFamily: 'inherit', background: '#fff' },
+  noResults: { textAlign: 'center', color: '#888', fontSize: '1.1rem', marginTop: '2rem' },
   grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '1.5rem', padding: '2rem', maxWidth: '1200px', margin: '0 auto' },
-  card: { background: '#fff', borderRadius: '1.2rem', padding: '1.2rem', textAlign: 'center', boxShadow: '0 6px 20px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' },
+  idBadge: { marginTop: 'auto', fontSize: '0.7rem', color: '#6c5ce7', background: '#f1eefe', padding: '0.2rem 0.7rem', borderRadius: '1rem' },
+  card: { transition: 'transform 0.2s ease',  background: '#fff', borderRadius: '1.2rem', padding: '1.2rem', textAlign: 'center', boxShadow: '0 6px 20px rgba(0,0,0,0.08)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.4rem' },
   image: { width: '100%', height: '160px', objectFit: 'cover', borderRadius: '0.8rem', marginBottom: '0.5rem' },
   category: { fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '1px', color: '#888', background: '#f0f0f0', padding: '0.2rem 0.8rem', borderRadius: '1rem' },
   productName: { margin: '0.2rem 0', fontSize: '1rem' },
